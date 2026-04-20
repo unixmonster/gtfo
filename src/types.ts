@@ -1,8 +1,22 @@
 export interface GtfoSettings {
+  /**
+   * Which model provider to use for chat. "glean_mcp" uses the MCP server's
+   * `chat` tool. "anthropic" calls Anthropic's Messages API directly.
+   * "openai" calls OpenAI's Chat Completions API directly.
+   */
+  llmProvider: "glean_mcp" | "anthropic" | "openai";
   gleanInstanceUrl: string;
   mcpServerUrl: string;
   authMethod: "oauth" | "token";
   apiToken: string;
+  /** Anthropic API key for direct model calls (only used when llmProvider=anthropic). */
+  anthropicApiKey: string;
+  /** Anthropic model id (e.g. "claude-3-7-sonnet-latest"). */
+  anthropicModel: string;
+  /** OpenAI API key for direct model calls (only used when llmProvider=openai). */
+  openaiApiKey: string;
+  /** OpenAI model id (e.g. "gpt-4.1-mini"). */
+  openaiModel: string;
   executionMode: "autonomous" | "plan-confirm" | "step-by-step";
   bootstrapText: string;
   /**
@@ -55,10 +69,15 @@ export interface GtfoSettings {
 }
 
 export const DEFAULT_SETTINGS: GtfoSettings = {
+  llmProvider: "glean_mcp",
   gleanInstanceUrl: "",
   mcpServerUrl: "",
   authMethod: "oauth",
   apiToken: "",
+  anthropicApiKey: "",
+  anthropicModel: "claude-3-7-sonnet-latest",
+  openaiApiKey: "",
+  openaiModel: "gpt-4.1-mini",
   executionMode: "plan-confirm",
   bootstrapText: "",
   mcpRequestTimeoutMs: 180_000,
@@ -191,6 +210,8 @@ export interface LlmAction {
 export interface ChatMetrics {
   mode: "chat" | "search";
   reqMs: number;
+  /** Human label for the provider used (e.g. "Glean", "Anthropic"). */
+  provider?: string;
   tokens?: number;
   bytes?: number;
   /**

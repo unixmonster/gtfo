@@ -79,7 +79,11 @@ export default class GtfoPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE_GTFO, (leaf) => new GtfoSidebarView(leaf, this));
 
-    this.addRibbonIcon("search", "Open GTFO", () => this.activateView());
+    // Add the ribbon icon after a short delay so it tends to land
+    // lower in the left ribbon (Obsidian orders icons by registration time).
+    window.setTimeout(() => {
+      this.addRibbonIcon("sparkles", "GTFO", () => this.activateView());
+    }, 250);
 
     this.addCommand({
       id: "open-gtfo-sidebar",

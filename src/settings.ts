@@ -3,6 +3,11 @@ import type GtfoPlugin from "./main";
 import { DEFAULT_BOOTSTRAP } from "./llm/protocol";
 import type { DiscoveredTool, GtfoStats } from "./types";
 
+const ANTHROPIC_API_KEYS_URL = "https://console.anthropic.com/settings/keys";
+const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
+const OPENAI_API_KEYS_URL = "https://platform.openai.com/api-keys";
+const OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions";
+
 export class GtfoSettingTab extends PluginSettingTab {
   plugin: GtfoPlugin;
 
@@ -16,6 +21,159 @@ export class GtfoSettingTab extends PluginSettingTab {
     containerEl.empty();
 
     containerEl.createEl("h2", { text: "Glean Tab For Obsidian" });
+
+    // --- Model Provider ---
+    containerEl.createEl("h3", { text: "Model Provider" });
+
+    new Setting(containerEl)
+      .setName("Provider")
+      .setDesc("Choose what powers chat. Search (Ctrl+Enter) is available only with Glean MCP.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("glean_mcp", "Glean (MCP chat)")
+          .addOption("anthropic", "Anthropic (direct API)")
+          .addOption("openai", "OpenAI (direct API)")
+          .setValue(this.plugin.settings.llmProvider)
+          .onChange(async (value: "glean_mcp" | "anthropic" | "openai") => {
+            this.plugin.settings.llmProvider = value;
+            await this.plugin.saveSettings();
+            this.display();
+          }),
+      );
+
+    if (this.plugin.settings.llmProvider === "anthropic") {
+      const statusRow = new Setting(containerEl)
+        .setName("Status")
+        .setDesc(
+          this.plugin.settings.anthropicApiKey?.trim() &&
+            this.plugin.settings.anthropicModel?.trim()
+            ? "Ready. No connect step needed — chat will work as soon as the key is valid."
+            : "Not ready — set an API key and model.",
+        )
+        .addButton((btn) =>
+          btn
+            .setButtonText("Test")
+            .setTooltip("Send a tiny test request to Anthropic")
+            .setCta()
+            .onClick(async () => {
+              await this.testAnthropic();
+            }),
+        );
+
+      new Setting(containerEl)
+        .setName("Anthropic API key")
+        .setDesc("Stored in Obsidian plugin data. Used for direct calls to Anthropic's Messages API.")
+        .addText((text) =>
+          text
+            .setPlaceholder("sk-ant-...")
+            .setValue(this.plugin.settings.anthropicApiKey)
+            .onChange(async (value) => {
+              this.plugin.settings.anthropicApiKey = value;
+              await this.plugin.saveSettings();
+              statusRow.setDesc(
+                this.plugin.settings.anthropicApiKey?.trim() &&
+                  this.plugin.settings.anthropicModel?.trim()
+                  ? "Ready. No connect step needed — chat will work as soon as the key is valid."
+                  : "Not ready — set an API key and model.",
+              );
+            }),
+        )
+        .addButton((btn) =>
+          btn
+            .setButtonText("Get API key")
+            .setTooltip("Open Anthropic Console → API keys")
+            .setCta()
+            .onClick(() => {
+              window.open(ANTHROPIC_API_KEYS_URL);
+            }),
+        );
+
+      new Setting(containerEl)
+        .setName("Anthropic model")
+        .setDesc('Example: "claude-3-7-sonnet-latest"')
+        .addText((text) =>
+          text
+            .setPlaceholder("claude-3-7-sonnet-latest")
+            .setValue(this.plugin.settings.anthropicModel)
+            .onChange(async (value) => {
+              this.plugin.settings.anthropicModel = value;
+              await this.plugin.saveSettings();
+              statusRow.setDesc(
+                this.plugin.settings.anthropicApiKey?.trim() &&
+                  this.plugin.settings.anthropicModel?.trim()
+                  ? "Ready. No connect step needed — chat will work as soon as the key is valid."
+                  : "Not ready — set an API key and model.",
+              );
+            }),
+        );
+    }
+
+    if (this.plugin.settings.llmProvider === "openai") {
+      const statusRow = new Setting(containerEl)
+        .setName("Status")
+        .setDesc(
+          this.plugin.settings.openaiApiKey?.trim() &&
+            this.plugin.settings.openaiModel?.trim()
+            ? "Ready. No connect step needed — chat will work as soon as the key is valid."
+            : "Not ready — set an API key and model.",
+        )
+        .addButton((btn) =>
+          btn
+            .setButtonText("Test")
+            .setTooltip("Send a tiny test request to OpenAI")
+            .setCta()
+            .onClick(async () => {
+              await this.testOpenAI();
+            }),
+        );
+
+      new Setting(containerEl)
+        .setName("OpenAI API key")
+        .setDesc("Stored in Obsidian plugin data. Used for direct calls to OpenAI's API.")
+        .addText((text) =>
+          text
+            .setPlaceholder("sk-...")
+            .setValue(this.plugin.settings.openaiApiKey)
+            .onChange(async (value) => {
+              this.plugin.settings.openaiApiKey = value;
+              await this.plugin.saveSettings();
+              statusRow.setDesc(
+                this.plugin.settings.openaiApiKey?.trim() &&
+                  this.plugin.settings.openaiModel?.trim()
+                  ? "Ready. No connect step needed — chat will work as soon as the key is valid."
+                  : "Not ready — set an API key and model.",
+              );
+            }),
+        )
+        .addButton((btn) =>
+          btn
+            .setButtonText("Get API key")
+            .setTooltip("Open OpenAI dashboard → API keys")
+            .setCta()
+            .onClick(() => {
+              window.open(OPENAI_API_KEYS_URL);
+            }),
+        );
+
+      new Setting(containerEl)
+        .setName("OpenAI model")
+        .setDesc('Example: "gpt-4.1-mini"')
+        .addText((text) =>
+          text
+            .setPlaceholder("gpt-4.1-mini")
+            .setValue(this.plugin.settings.openaiModel)
+            .onChange(async (value) => {
+              this.plugin.settings.openaiModel = value;
+              await this.plugin.saveSettings();
+              statusRow.setDesc(
+                this.plugin.settings.openaiApiKey?.trim() &&
+                  this.plugin.settings.openaiModel?.trim()
+                  ? "Ready. No connect step needed — chat will work as soon as the key is valid."
+                  : "Not ready — set an API key and model.",
+              );
+            }),
+        );
+    }
 
     // --- Connection ---
     containerEl.createEl("h3", { text: "Glean Connection" });
@@ -475,6 +633,111 @@ export class GtfoSettingTab extends PluginSettingTab {
             this.display();
           }),
       );
+  }
+
+  private async testAnthropic(): Promise<void> {
+    const key = this.plugin.settings.anthropicApiKey?.trim();
+    const model = this.plugin.settings.anthropicModel?.trim();
+    if (!key || !model) {
+      new Notice("Anthropic not configured — set API key and model first.");
+      return;
+    }
+
+    const notice = new Notice("Testing Anthropic key…", 0);
+    try {
+      const body = JSON.stringify({
+        model,
+        max_tokens: 16,
+        system: "You are a test endpoint. Reply with the single word: OK",
+        messages: [{ role: "user", content: "test" }],
+      });
+      const resp = await this.plugin.gateway.http({
+        url: ANTHROPIC_MESSAGES_URL,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01",
+        },
+        body,
+        timeout: 15_000,
+      });
+
+      const rawText = await resp.text();
+      if (resp.status < 200 || resp.status >= 300) {
+        // Try to surface Anthropic's error message, but fall back gracefully.
+        let msg = `HTTP ${resp.status} ${resp.statusText}`.trim();
+        try {
+          const parsed = JSON.parse(rawText) as { error?: { message?: unknown; type?: unknown } };
+          const m = typeof parsed.error?.message === "string" ? parsed.error.message : "";
+          const t = typeof parsed.error?.type === "string" ? parsed.error.type : "";
+          if (m || t) msg = [t, m].filter(Boolean).join(": ");
+        } catch {
+          // ignore
+        }
+        new Notice(`Anthropic test failed: ${msg}`);
+        return;
+      }
+
+      new Notice("Anthropic test succeeded.");
+    } catch (e) {
+      new Notice(`Anthropic test failed: ${e}`);
+    } finally {
+      notice.hide?.();
+    }
+  }
+
+  private async testOpenAI(): Promise<void> {
+    const key = this.plugin.settings.openaiApiKey?.trim();
+    const model = this.plugin.settings.openaiModel?.trim();
+    if (!key || !model) {
+      new Notice("OpenAI not configured — set API key and model first.");
+      return;
+    }
+
+    const notice = new Notice("Testing OpenAI key…", 0);
+    try {
+      const body = JSON.stringify({
+        model,
+        max_tokens: 16,
+        messages: [
+          { role: "system", content: "You are a test endpoint. Reply with the single word: OK" },
+          { role: "user", content: "test" },
+        ],
+      });
+      const resp = await this.plugin.gateway.http({
+        url: OPENAI_CHAT_COMPLETIONS_URL,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${key}`,
+        },
+        body,
+        timeout: 15_000,
+      });
+
+      const rawText = await resp.text();
+      if (resp.status < 200 || resp.status >= 300) {
+        let msg = `HTTP ${resp.status} ${resp.statusText}`.trim();
+        try {
+          const parsed = JSON.parse(rawText) as { error?: { message?: unknown; type?: unknown; code?: unknown } };
+          const m = typeof parsed.error?.message === "string" ? parsed.error.message : "";
+          const t = typeof parsed.error?.type === "string" ? parsed.error.type : "";
+          const c = typeof parsed.error?.code === "string" ? parsed.error.code : "";
+          if (m || t || c) msg = [c || t, m].filter(Boolean).join(": ");
+        } catch {
+          // ignore
+        }
+        new Notice(`OpenAI test failed: ${msg}`);
+        return;
+      }
+
+      new Notice("OpenAI test succeeded.");
+    } catch (e) {
+      new Notice(`OpenAI test failed: ${e}`);
+    } finally {
+      notice.hide?.();
+    }
   }
 }
 

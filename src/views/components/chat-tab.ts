@@ -9,6 +9,7 @@ import type {
   ObsidianMetadata,
 } from "../../types";
 import type { MCPProgress } from "../../mcp/client";
+import { AnthropicProvider, GleanMcpProvider, OpenAIProvider, type LlmProvider } from "../../llm/provider";
 import {
   DEFAULT_BOOTSTRAP,
   buildOpenFileContext,
@@ -104,6 +105,7 @@ export class ChatTab {
   private messages: ChatMessage[] = [];
   private chatId: string | undefined;
   private pending: PendingRequest | null = null;
+  private provider: LlmProvider | null = null;
   /**
    * User-controlled toggle for the open-file context chip. When false,
    * the chip is shown as "detached" and the file body is NOT included
@@ -164,8 +166,11 @@ export class ChatTab {
       cls: "gtfo-chat-input-container",
     });
 
+    const isGlean = this.plugin.settings.llmProvider === "glean_mcp";
     this.inputEl = inputContainer.createEl("textarea", {
-      placeholder: "Ask Glean...   (Ctrl+Enter to search)",
+      placeholder: isGlean
+        ? "Ask Glean...   (Ctrl+Enter to search)"
+        : "Ask a question...",
       cls: "gtfo-chat-input",
     });
 
@@ -180,7 +185,13 @@ export class ChatTab {
       // accepted as macOS-friendly alternatives — Opt+Enter is
       // sometimes eaten by the OS/IME before keydown fires.
       const isSearch = e.ctrlKey || e.metaKey || e.altKey;
-      this.sendMessage(isSearch ? "search" : "chat");
+      // Search is a Glean-only feature; for other providers treat
+      // Ctrl/Cmd/Opt+Enter as a regular chat send.
+      if (!isGlean) {
+        this.sendMessage("chat");
+      } else {
+        this.sendMessage(isSearch ? "search" : "chat");
+      }
     });
 
     this.inputEl.addEventListener("keyup", () => this.updateHint());
@@ -355,8 +366,15 @@ export class ChatTab {
     const text = this.inputEl?.value?.trim();
     if (!text) return;
 
-    if (!this.plugin.mcpClient.connected) {
-      new Notice("Not connected to Glean. Configure in Settings.");
+    this.provider = this.buildProvider();
+    const ready = this.provider.isReady();
+    if (!ready.ok) {
+      new Notice(ready.reason || "Provider not ready.");
+      return;
+    }
+
+    if (mode === "search" && !this.provider.supportsSearch) {
+      new Notice("Search is only available with the Glean (MCP) provider.");
       return;
     }
 
@@ -401,7 +419,7 @@ export class ChatTab {
 
     try {
       if (mode === "search") {
-        const response = await this.plugin.mcpClient.search(text, callOptions);
+        const response = await this.provider.search!(text, callOptions);
         const reqMs = Math.round(performance.now() - t0);
         const results = this.parseSearchResults(response);
         const content = this.formatSearchResults(text, results);
@@ -460,15 +478,23 @@ export class ChatTab {
           : [bootstrap, runtime, listing, openFile];
         const context = contextEntries.filter((b) => b.length > 0);
 
-        const response = await this.plugin.mcpClient.chat(
-          { message: text, chatId: this.chatId, context },
+        const history = this.messages
+          // Drop the current user message and the loading placeholder.
+          .slice(0, Math.max(0, this.messages.length - 2))
+          .filter((m) => m.role === "user" || m.role === "assistant")
+          .map((m) => ({ role: m.role, content: m.content }));
+
+        const response = await this.provider.chat(
+          { message: text, context, history },
           callOptions,
         );
         const reqMs = Math.round(performance.now() - t0);
         const rawContent = this.extractRawContent(response);
-        const sources = this.extractSourcesFromResponse(response);
-        this.extractChatId(response);
-        const bytes = this.responseBytes(response);
+        const sources =
+          this.provider.kind === "glean_mcp"
+            ? this.extractSourcesFromResponse(response.raw)
+            : [];
+        const bytes = response.bytes ?? 0;
 
         // Pull the obsidian_metadata block out of the markdown body
         // and strip it so the user doesn't see the raw JSON.
@@ -492,6 +518,7 @@ export class ChatTab {
           metrics: {
             mode: "chat",
             reqMs,
+            provider: this.provider.label,
             tokens,
             bytes,
           },
@@ -513,18 +540,16 @@ export class ChatTab {
           this.writeDebugLog(
             {
               mode: "chat",
-              tool: "chat",
+              tool: this.provider.label,
               prompt: text,
               args: {
                 message: text,
-                chatId: this.chatId,
                 context,
               },
-              chatId: this.chatId,
             },
             {
               reqMs,
-              response,
+              response: response.raw,
               extractedContent: cleanBody,
               metadata: hasMetadata ? metadata : undefined,
             },
@@ -834,9 +859,12 @@ export class ChatTab {
     if (this.messages.length === 0) {
       this.messagesEl.createDiv({
         cls: "gtfo-chat-placeholder",
-        text: this.plugin.mcpClient.connected
-          ? "Ask Glean anything about your organization..."
-          : "Connect to Glean in Settings to start chatting.",
+        text:
+          this.plugin.settings.llmProvider === "glean_mcp"
+            ? (this.plugin.mcpClient.connected
+                ? "Ask Glean anything about your organization..."
+                : "Connect to Glean in Settings to start chatting.")
+            : "Ask a question to start chatting.",
       });
       return;
     }
@@ -898,7 +926,10 @@ export class ChatTab {
     });
 
     const header = msgEl.createDiv({ cls: "gtfo-chat-message-role" });
-    const roleLabel = msg.metrics?.mode === "search" ? "Search" : "Glean";
+    const roleLabel =
+      msg.metrics?.mode === "search"
+        ? "Search"
+        : (msg.metrics?.provider ?? "Chat");
     header.createSpan({ text: roleLabel });
     if (msg.metrics) {
       header.createSpan({
@@ -1446,7 +1477,9 @@ export class ChatTab {
   }
 
   private async insertToNote(content: string): Promise<void> {
-    const markdown = `> [!quote] Glean\n> ${content.split("\n").join("\n> ")}`;
+    const label =
+      this.plugin.settings.llmProvider === "anthropic" ? "Anthropic" : "Glean";
+    const markdown = `> [!quote] ${label}\n> ${content.split("\n").join("\n> ")}`;
     const inserted = await this.plugin.vaultTools.insertAtCursor(markdown);
     if (inserted) this.plugin.recordAction("cursorInsert");
     new Notice(inserted ? "Inserted into note" : "No active editor -- open a note first");
@@ -1459,6 +1492,11 @@ export class ChatTab {
   }
 
   private extractRawContent(response: unknown): string {
+    // Provider response wrapper: { content: string, raw: unknown, bytes: number }
+    if (response && typeof response === "object") {
+      const maybe = response as { content?: unknown };
+      if (typeof maybe.content === "string") return maybe.content;
+    }
     if (!response || typeof response !== "object") {
       return String(response ?? "No response");
     }
@@ -1541,6 +1579,31 @@ export class ChatTab {
         }
       }
     }
+  }
+
+  private buildProvider(): LlmProvider {
+    const s = this.plugin.settings;
+    if (s.llmProvider === "anthropic") {
+      return new AnthropicProvider({
+        gateway: this.plugin.gateway,
+        apiKey: s.anthropicApiKey,
+        model: s.anthropicModel,
+      });
+    }
+    if (s.llmProvider === "openai") {
+      return new OpenAIProvider({
+        gateway: this.plugin.gateway,
+        apiKey: s.openaiApiKey,
+        model: s.openaiModel,
+      });
+    }
+    return new GleanMcpProvider({
+      mcp: this.plugin.mcpClient,
+      getChatId: () => this.chatId,
+      setChatId: (id) => {
+        this.chatId = id;
+      },
+    });
   }
 }
 
